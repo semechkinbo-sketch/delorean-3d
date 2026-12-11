@@ -1070,6 +1070,7 @@ renderer.domElement.addEventListener('pointerup', takeOver, { passive: true });
 // Built in the model's own coordinates: +Z is forward, +Y up, X is width.
 // The body shell's inner skin sits at |x| = 1.26, the belt line at y = 1.07,
 // the roof underside at y = 1.46, the cabin runs z = -1.78 .. -5.06.
+// Left hand drive: the driver sits at +X, which is the car's left side.
 
 function buildCabin() {
   const HW = 1.13;        // inner door trim
@@ -1077,16 +1078,22 @@ function buildCabin() {
   const BELT = 1.05;      // bottom of the side glass
   const Z_F = -1.82;      // firewall / dash face
   const Z_R = -4.88;      // rear bulkhead
+  const DRV = 0.46;       // driver seat centre
+  const PAS = -0.46;      // passenger seat centre
 
   const g = new THREE.Group();
   g.name = 'Cabin';
 
   const M = {
-    hide: new THREE.MeshStandardMaterial({ name: 'cabin-hide', color: 0x27292d, roughness: 0.80, metalness: 0.04, envMapIntensity: 1.7 }),
-    dash: new THREE.MeshStandardMaterial({ name: 'cabin-dash', color: 0x1e2024, roughness: 0.66, metalness: 0.06, envMapIntensity: 1.5 }),
+    seat: new THREE.MeshStandardMaterial({ name: 'cabin-seat', color: 0x3a3d42, roughness: 0.72, metalness: 0.04, envMapIntensity: 2.6 }),
+    bolster: new THREE.MeshStandardMaterial({ name: 'cabin-bolster', color: 0x303338, roughness: 0.66, metalness: 0.05, envMapIntensity: 2.6 }),
+    seam: new THREE.MeshStandardMaterial({ name: 'cabin-seam', color: 0x141518, roughness: 0.85, metalness: 0.0, envMapIntensity: 1.0 }),
+    dash: new THREE.MeshStandardMaterial({ name: 'cabin-dash', color: 0x2b2e33, roughness: 0.66, metalness: 0.06, envMapIntensity: 2.4 }),
+    panel: new THREE.MeshStandardMaterial({ name: 'cabin-panel', color: 0x363940, roughness: 0.55, metalness: 0.10, envMapIntensity: 2.6 }),
     trim: new THREE.MeshStandardMaterial({ name: 'cabin-trim', color: 0x7b838b, roughness: 0.38, metalness: 0.95, envMapIntensity: 1.4 }),
-    head: new THREE.MeshStandardMaterial({ name: 'cabin-headliner', color: 0x393b3f, roughness: 0.95, metalness: 0.0, envMapIntensity: 1.6 }),
-    gauge: new THREE.MeshStandardMaterial({ name: 'cabin-gauge', color: 0x0b0c0e, roughness: 0.35, metalness: 0.2, emissive: 0x6a3a12, emissiveIntensity: 0.55, envMapIntensity: 1.2 })
+    head: new THREE.MeshStandardMaterial({ name: 'cabin-headliner', color: 0x44474c, roughness: 0.95, metalness: 0.0, envMapIntensity: 2.2 }),
+    gauge: new THREE.MeshStandardMaterial({ name: 'cabin-gauge', color: 0x0b0c0e, roughness: 0.30, metalness: 0.20, emissive: 0x8a5220, emissiveIntensity: 0.95, envMapIntensity: 1.2 }),
+    button: new THREE.MeshStandardMaterial({ name: 'cabin-button', color: 0x4a4e55, roughness: 0.50, metalness: 0.15, envMapIntensity: 1.6 })
   };
 
   const box = (w, h, d, mat, x, y, z) => {
@@ -1095,13 +1102,13 @@ function buildCabin() {
     g.add(m);
     return m;
   };
+  // Box with pulled in corners: a cheap rounded volume.
   const rbox = (w, h, d, r, mat, x, y, z) => {
     const geo = new THREE.BoxGeometry(w, h, d, 2, 2, 2);
-    // soften the silhouette: pull the 8 corners in slightly
     const p = geo.attributes.position;
+    const k = 1 - Math.min(0.5, r / Math.min(w, h, d));
     for (let i = 0; i < p.count; i++) {
       const sx = Math.sign(p.getX(i)), sy = Math.sign(p.getY(i)), sz = Math.sign(p.getZ(i));
-      const k = 1 - Math.min(0.5, r / Math.min(w, h, d));
       p.setXYZ(i, p.getX(i) - sx * (w / 2) * (1 - k), p.getY(i) - sy * (h / 2) * (1 - k), p.getZ(i) - sz * (d / 2) * (1 - k));
     }
     geo.computeVertexNormals();
@@ -1110,94 +1117,160 @@ function buildCabin() {
     g.add(m);
     return m;
   };
+  const cyl = (rt, rb, h, seg, mat, x, y, z) => {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), mat);
+    m.position.set(x, y, z);
+    g.add(m);
+    return m;
+  };
 
   // ---- shell of the cabin: floor, door trim, bulkheads, headliner ----
-  box(HW * 2, 0.04, Z_F - Z_R, M.hide, 0, FLOOR, (Z_F + Z_R) / 2);
+  box(HW * 2, 0.04, Z_F - Z_R, M.dash, 0, FLOOR, (Z_F + Z_R) / 2);
   [-1, 1].forEach((s) => {
-    box(0.05, BELT - FLOOR, Z_F - Z_R, M.hide, s * (HW - 0.025), (FLOOR + BELT) / 2, (Z_F + Z_R) / 2);
+    const innerSkin = box(0.05, BELT - FLOOR, Z_F - Z_R, M.dash, s * (HW - 0.025), (FLOOR + BELT) / 2, (Z_F + Z_R) / 2);
+    // door card padding and a pull handle: these ride with the gullwing door
+    const cardPad = box(0.03, 0.42, 2.30, M.panel, s * (HW - 0.065), 0.80, -3.30);
+    const armrest = box(0.09, 0.06, 0.66, M.dash, s * (HW - 0.10), 0.905, -3.05);
+    const pull = box(0.04, 0.03, 0.20, M.trim, s * (HW - 0.09), 0.975, -2.62);
+    [innerSkin, cardPad, armrest, pull].forEach((m) => { m.userData.dmcDoorSide = s; });
   });
-  box(HW * 2, BELT - FLOOR, 0.06, M.hide, 0, (FLOOR + BELT) / 2, Z_R);
-  box(HW * 2, BELT - FLOOR, 0.06, M.hide, 0, (FLOOR + BELT) / 2, Z_F);
-  // roof panel is only 1.32 wide (Top T), the greenhouse tapers in hard
+  box(HW * 2, BELT - FLOOR, 0.06, M.dash, 0, (FLOOR + BELT) / 2, Z_R);
+  box(HW * 2, BELT - FLOOR, 0.06, M.dash, 0, (FLOOR + BELT) / 2, Z_F);
+  // roof panel is only 1.32 wide, the greenhouse tapers in hard
   box(1.24, 0.03, 1.10, M.head, 0, 1.432, -3.25);
 
-  // ---- dashboard ----
+  /* ---------------- dashboard ---------------- */
+  // main mass and the padded top that meets the base of the windscreen
   rbox(HW * 2, 0.22, 0.36, 0.06, M.dash, 0, 0.905, -2.00);
-  // padded top that meets the base of the windscreen
   const dashTop = box(HW * 2 - 0.03, 0.06, 0.34, M.dash, 0, 1.020, -2.02);
   dashTop.rotation.x = -0.05;
   box(HW * 2 - 0.03, 0.05, 0.10, M.dash, 0, 1.040, -1.845);
   // brushed strip across the fascia
   box(HW * 2 - 0.16, 0.022, 0.03, M.trim, 0, 0.845, -1.815);
-  // instrument binnacle in front of the driver
-  rbox(0.60, 0.15, 0.26, 0.05, M.dash, -0.44, 1.02, -2.06);
-  const cluster = box(0.50, 0.11, 0.02, M.gauge, -0.44, 1.00, -1.94);
-  cluster.rotation.x = 0.16;
-  // centre stack
-  box(0.34, 0.20, 0.06, M.dash, 0, 0.86, -1.88);
+  // lower knee panel, so the dash does not float above the footwell
+  box(HW * 2 - 0.10, 0.22, 0.10, M.dash, 0, 0.745, -1.885);
 
-  // ---- steering wheel ----
-  const column = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.30, 12), M.dash);
-  column.position.set(-0.44, 0.90, -2.26);
+  // instrument binnacle: hooded pod in front of the driver
+  const pod = rbox(0.66, 0.19, 0.30, 0.06, M.dash, DRV, 1.010, -2.045);
+  pod.rotation.x = 0.04;
+  const hood = box(0.68, 0.04, 0.20, M.dash, DRV, 1.098, -1.995);
+  hood.rotation.x = -0.22;
+  // cluster face with two dials and a centre strip
+  const face = box(0.60, 0.14, 0.02, M.panel, DRV, 1.000, -1.905);
+  face.rotation.x = 0.16;
+  [DRV - 0.155, DRV + 0.155].forEach((x) => {
+    const dial = cyl(0.058, 0.058, 0.012, 20, M.gauge, x, 1.004, -1.893);
+    dial.rotation.x = Math.PI / 2 + 0.16;
+    const ring = cyl(0.066, 0.066, 0.006, 20, M.trim, x, 1.004, -1.899);
+    ring.rotation.x = Math.PI / 2 + 0.16;
+  });
+  box(0.10, 0.05, 0.012, M.gauge, DRV, 1.002, -1.893).rotation.x = 0.16;
+
+  // centre stack: radio head unit, knobs, buttons
+  const stack = box(0.42, 0.30, 0.05, M.panel, 0, 0.905, -1.878);
+  stack.rotation.x = 0.05;
+  box(0.30, 0.09, 0.02, M.gauge, 0, 0.960, -1.862);
+  [-0.13, 0.13].forEach((x) => {
+    const knob = cyl(0.022, 0.022, 0.022, 14, M.button, x, 0.895, -1.858);
+    knob.rotation.x = Math.PI / 2;
+  });
+  for (let i = 0; i < 4; i++) {
+    box(0.035, 0.018, 0.014, M.button, -0.075 + i * 0.05, 0.862, -1.858);
+  }
+
+  // air vents: two round outboard, one rectangular in the middle
+  [DRV + 0.30, PAS - 0.30].forEach((x) => {
+    const vent = cyl(0.052, 0.052, 0.03, 16, M.button, x, 0.985, -1.880);
+    vent.rotation.x = Math.PI / 2;
+    const lip = cyl(0.060, 0.060, 0.012, 16, M.trim, x, 0.985, -1.884);
+    lip.rotation.x = Math.PI / 2;
+  });
+  box(0.24, 0.055, 0.03, M.button, 0, 1.000, -1.882);
+
+  // glovebox seam on the passenger side
+  box(0.42, 0.006, 0.02, M.seam, PAS, 0.860, -1.812);
+  box(0.006, 0.20, 0.02, M.seam, PAS - 0.21, 0.900, -1.812);
+  box(0.006, 0.20, 0.02, M.seam, PAS + 0.21, 0.900, -1.812);
+
+  // ---- steering column and wheel, driver side (+X) ----
+  const column = cyl(0.028, 0.034, 0.30, 12, M.dash, DRV, 0.905, -2.255);
   column.rotation.x = Math.PI / 2 - 0.30;
-  g.add(column);
+  // indicator / wiper stalks
+  const stalk = cyl(0.008, 0.008, 0.16, 8, M.trim, DRV + 0.10, 0.915, -2.20);
+  stalk.rotation.z = Math.PI / 2 - 0.25;
 
   const wheel = new THREE.Group();
-  wheel.position.set(-0.44, 0.97, -2.42);
+  wheel.position.set(DRV, 0.975, -2.415);
   wheel.rotation.x = -0.32;
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.020, 10, 26), M.hide);
-  wheel.add(rim);
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 14), M.dash);
+  wheel.add(new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.020, 10, 26), M.dash));
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 14), M.panel);
   hub.rotation.x = Math.PI / 2;
   wheel.add(hub);
   for (let i = 0; i < 3; i++) {
     const a = i * (Math.PI * 2 / 3) + Math.PI / 2;
-    const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.145, 0.016), M.dash);
+    const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.145, 0.016), M.panel);
     spoke.position.set(Math.cos(a) * 0.09, Math.sin(a) * 0.09, 0);
     spoke.rotation.z = a - Math.PI / 2;
     wheel.add(spoke);
   }
   g.add(wheel);
 
-  // ---- seats ----
-  [-0.50, 0.50].forEach((x) => {
-    rbox(0.62, 0.14, 0.56, 0.06, M.hide, x, 0.690, -3.30);            // cushion
-    const back = rbox(0.62, 0.66, 0.18, 0.07, M.hide, x, 0.995, -3.71); // backrest
+  /* ---------------- seats ---------------- */
+  function seat(x) {
+    // cushion: base, front lip, two side bolsters
+    rbox(0.50, 0.12, 0.52, 0.05, M.seat, x, 0.680, -3.30);
+    rbox(0.50, 0.06, 0.10, 0.03, M.seat, x, 0.700, -3.05);
+    [-1, 1].forEach((s) => {
+      rbox(0.09, 0.14, 0.50, 0.04, M.bolster, x + s * 0.255, 0.700, -3.30);
+    });
+    // backrest: centre panel, two bolsters, a horizontal seam
+    const back = rbox(0.40, 0.62, 0.15, 0.05, M.seat, x, 0.985, -3.715);
     back.rotation.x = -0.17;
-    // headrest sits straight on the backrest, no daylight between them
-    rbox(0.34, 0.21, 0.15, 0.06, M.hide, x, 1.275, -3.855);            // headrest
-  });
+    [-1, 1].forEach((s) => {
+      const b = rbox(0.10, 0.58, 0.20, 0.05, M.bolster, x + s * 0.245, 0.985, -3.715);
+      b.rotation.x = -0.17;
+    });
+    const seam = box(0.40, 0.010, 0.012, M.seam, x, 1.075, -3.782);
+    seam.rotation.x = -0.17;
+    // separate headrest on two posts
+    rbox(0.32, 0.20, 0.14, 0.05, M.seat, x, 1.300, -3.870);
+    [-1, 1].forEach((s) => {
+      cyl(0.012, 0.012, 0.13, 8, M.trim, x + s * 0.09, 1.195, -3.845);
+    });
+  }
+  seat(DRV);
+  seat(PAS);
 
-  // ---- centre console / tunnel ----
+  /* ---------------- centre console ---------------- */
   rbox(0.30, 0.28, 1.34, 0.04, M.dash, 0, 0.665, -3.05);
-  box(0.20, 0.03, 0.44, M.trim, 0, 0.795, -2.62);
-  const lever = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.016, 0.16, 8), M.trim);
-  lever.position.set(0, 0.86, -2.86);
+  box(0.24, 0.03, 0.46, M.panel, 0, 0.800, -2.62);
+  box(0.22, 0.02, 0.05, M.trim, 0, 0.808, -2.44);
+  const lever = cyl(0.012, 0.016, 0.16, 8, M.trim, 0, 0.865, -2.86);
   lever.rotation.x = 0.18;
-  g.add(lever);
-  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.032, 12, 8), M.dash);
-  knob.position.set(0, 0.94, -2.87);
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.032, 12, 8), M.panel);
+  knob.position.set(0, 0.945, -2.87);
   g.add(knob);
-  // handbrake
-  const hb = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.22, 8), M.trim);
-  hb.position.set(0, 0.80, -3.30);
+  const hb = cyl(0.014, 0.014, 0.22, 8, M.trim, 0, 0.805, -3.30);
   hb.rotation.x = Math.PI / 2 - 0.5;
-  g.add(hb);
 
-  // ---- rear view mirror on the header ----
+  /* ---------------- rear view mirror, rear shelf ---------------- */
   box(0.05, 0.05, 0.10, M.dash, 0, 1.425, -2.72);
   const rvm = box(0.07, 0.065, 0.24, M.dash, 0, 1.385, -2.78);
   rvm.rotation.x = 0.10;
 
-  // ---- rear shelf behind the seats ----
   box(HW * 2 - 0.10, 0.04, 0.86, M.dash, 0, 0.845, -4.40);
-  box(HW * 2 - 0.10, 0.16, 0.05, M.hide, 0, 0.94, -3.99);
+  box(HW * 2 - 0.10, 0.16, 0.05, M.dash, 0, 0.94, -3.99);
 
-  // ---- door armrests and pulls ----
-  [-1, 1].forEach((s) => {
-    box(0.09, 0.06, 0.66, M.dash, s * (HW - 0.075), 0.905, -3.05);
-    box(0.04, 0.03, 0.20, M.trim, s * (HW - 0.06), 0.975, -2.62);
-  });
+  // A dim warm fill inside the cabin. Without it the dash face and the
+  // switch gear fall into pure black: the studio HDRI lights the shell from
+  // above and almost nothing reaches the surfaces facing down and back.
+  // Short range, so it never reaches the outside of the body.
+  const fill = new THREE.PointLight(0xffd2a0, 1.25, 2.9, 2);
+  fill.position.set(0, 1.02, -2.72);
+  g.add(fill);
+  const foot = new THREE.PointLight(0xffcf9a, 0.30, 1.7, 2);
+  foot.position.set(0, 0.62, -2.55);
+  g.add(foot);
 
   g.traverse((o) => {
     if (!o.isMesh) return;
@@ -1207,6 +1280,284 @@ function buildCabin() {
   });
 
   return g;
+}
+
+
+/* ------------------------------------------------------------------ *
+ *  Gullwing doors and the light switches
+ *  The glb keeps both door shells in one mesh (Object_27) and both door
+ *  glasses in Object_54 / Object_55, so each of those meshes is split into
+ *  a left and a right half and each half rides its own hinge.
+ * ------------------------------------------------------------------ */
+const DMC = {
+  pivots: { 1: null, '-1': null },
+  halves: [],
+  t: { 1: 0, '-1': 0 },
+  goal: { 1: 0, '-1': 0 },
+  base: { x: 1.15, y: 1.50, z: -2.08 },
+  lift: 0.12,
+  tilt: 1.16,
+  fwd: 0.05,
+  headLights: [],
+  lampQuads: [],
+  cabinLights: [],
+  headOn: false,
+  cabinOn: false,
+  nightOn: false
+};
+
+function dmcSplitByX(geom) {
+  const g = geom.index ? geom.toNonIndexed() : geom;
+  const pos = g.attributes.position;
+  const nor = g.attributes.normal;
+  const uv = g.attributes.uv;
+  const acc = { l: { p: [], n: [], u: [] }, r: { p: [], n: [], u: [] } };
+  for (let i = 0; i < pos.count; i += 3) {
+    const cx = (pos.getX(i) + pos.getX(i + 1) + pos.getX(i + 2)) / 3;
+    const bucket = cx >= 0 ? acc.r : acc.l;
+    for (let k = 0; k < 3; k++) {
+      bucket.p.push(pos.getX(i + k), pos.getY(i + k), pos.getZ(i + k));
+      if (nor) bucket.n.push(nor.getX(i + k), nor.getY(i + k), nor.getZ(i + k));
+      if (uv) bucket.u.push(uv.getX(i + k), uv.getY(i + k));
+    }
+  }
+  const make = (o) => {
+    const b = new THREE.BufferGeometry();
+    b.setAttribute('position', new THREE.Float32BufferAttribute(o.p, 3));
+    if (o.n.length) b.setAttribute('normal', new THREE.Float32BufferAttribute(o.n, 3));
+    if (o.u.length) b.setAttribute('uv', new THREE.Float32BufferAttribute(o.u, 2));
+    b.computeBoundingSphere();
+    return b;
+  };
+  return { l: make(acc.l), r: make(acc.r) };
+}
+
+function dmcApplyDoor(side, t) {
+  const p = DMC.pivots[side];
+  if (!p) return;
+  p.position.set(side * DMC.base.x, DMC.base.y + DMC.lift * t, DMC.base.z + DMC.fwd * t);
+  p.rotation.z = side * DMC.tilt * t;
+  p.rotation.x = -0.05 * t;
+}
+
+function dmcBuildDoors(root) {
+  const SRC = ['Object_27', 'Object_54', 'Object_55'];
+  const srcs = [];
+  root.traverse((o) => {
+    if (o.isMesh && SRC.indexOf(o.name) !== -1) srcs.push(o);
+  });
+  srcs.forEach((src) => {
+    const parts = dmcSplitByX(src.geometry);
+    [1, -1].forEach((side) => {
+      const geom = side === 1 ? parts.r : parts.l;
+      if (!geom.attributes.position || geom.attributes.position.count === 0) return;
+      if (!DMC.pivots[side]) {
+        DMC.pivots[side] = new THREE.Group();
+        DMC.pivots[side].position.set(side * DMC.base.x, DMC.base.y, DMC.base.z);
+        src.parent.add(DMC.pivots[side]);
+      }
+      const mat = Array.isArray(src.material) ? src.material[0].clone() : src.material.clone();
+      const mesh = new THREE.Mesh(geom, mat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      mesh.userData.dmcSide = side;
+      mesh.position.set(-side * DMC.base.x, -DMC.base.y, -DMC.base.z);
+      DMC.pivots[side].add(mesh);
+      DMC.halves.push(mesh);
+    });
+    src.visible = false;
+  });
+}
+
+function dmcToggleDoor(side) {
+  if (!DMC.pivots[side]) return;
+  DMC.goal[side] = DMC.goal[side] > 0.5 ? 0 : 1;
+}
+
+function dmcBothDoors() {
+  const anyOpen = DMC.goal[1] > 0.5 || DMC.goal[-1] > 0.5;
+  const next = anyOpen ? 0 : 1;
+  DMC.goal[1] = next;
+  DMC.goal[-1] = next;
+}
+
+function dmcSetHead(on) {
+  DMC.headOn = on;
+  DMC.headLights.forEach((l) => { l.visible = on; });
+  DMC.lampQuads.forEach((q) => { q.visible = on; });
+}
+
+function dmcSetCabin(on) {
+  DMC.cabinOn = on;
+  DMC.cabinLights.forEach((item) => {
+    item.light.intensity = on ? item.base * 2.2 : item.base;
+  });
+}
+
+function dmcSetNight(on) {
+  DMC.nightOn = on;
+  renderer.toneMappingExposure = on ? 0.30 : 0.48;
+  scene.backgroundIntensity = on ? 0.22 : 1.0;
+  key.intensity = on ? 0.22 : 0.95;
+  fill.intensity = on ? 0.06 : 0.18;
+  rim.intensity = on ? 0.12 : 0.35;
+  bounce.intensity = on ? 0.04 : 0.12;
+  if (on && !DMC.headOn) dmcSetHead(true);
+  if (!on && DMC.headOn) dmcSetHead(false);
+}
+
+function dmcPickDoor(event) {
+  const rect = renderer.domElement.getBoundingClientRect();
+  const pt = new THREE.Vector2(
+    ((event.clientX - rect.left) / rect.width) * 2 - 1,
+    -((event.clientY - rect.top) / rect.height) * 2 + 1
+  );
+  const ray = new THREE.Raycaster();
+  ray.setFromCamera(pt, camera);
+  const hits = ray.intersectObjects(DMC.halves, false);
+  if (hits.length) dmcToggleDoor(hits[0].object.userData.dmcSide);
+}
+
+function dmcBuildUi() {
+  const bar = document.createElement('div');
+  bar.setAttribute('data-dmc', 'panel');
+  bar.style.cssText = [
+    'position:fixed', 'left:50%', 'bottom:18px', 'transform:translateX(-50%)',
+    'display:flex', 'gap:8px', 'z-index:20', 'font:500 13px/1 system-ui,sans-serif',
+    'user-select:none', '-webkit-user-select:none', 'touch-action:manipulation'
+  ].join(';');
+
+  const makeBtn = (label, onTap) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.style.cssText = [
+      'padding:10px 14px', 'border-radius:999px', 'cursor:pointer',
+      'border:1px solid rgba(220,232,245,0.28)',
+      'background:rgba(12,16,22,0.62)', 'color:#dfe8f2',
+      'backdrop-filter:blur(6px)', '-webkit-backdrop-filter:blur(6px)',
+      'font:inherit', 'transition:background .18s,border-color .18s'
+    ].join(';');
+    const setOn = (on) => {
+      b.style.background = on ? 'rgba(214,232,255,0.92)' : 'rgba(12,16,22,0.62)';
+      b.style.color = on ? '#0a0e14' : '#dfe8f2';
+      b.style.borderColor = on ? 'rgba(214,232,255,0.95)' : 'rgba(220,232,245,0.28)';
+    };
+    b.addEventListener('click', (e) => {
+      e.preventDefault();
+      const on = onTap();
+      setOn(!!on);
+    });
+    bar.appendChild(b);
+    return b;
+  };
+
+  makeBtn('Двери', () => {
+    dmcBothDoors();
+    return DMC.goal[1] > 0.5;
+  });
+  makeBtn('Фары', () => {
+    dmcSetHead(!DMC.headOn);
+    return DMC.headOn;
+  });
+  makeBtn('Салон', () => {
+    dmcSetCabin(!DMC.cabinOn);
+    return DMC.cabinOn;
+  });
+  makeBtn('Ночь', () => {
+    dmcSetNight(!DMC.nightOn);
+    return DMC.nightOn;
+  });
+
+  document.body.appendChild(bar);
+}
+
+function dmcBuildLights(root) {
+  // Two spots under the front lamps: the pool on the floor is what reads as
+  // headlights from a three-quarter view.
+  [1, -1].forEach((side) => {
+    const spot = new THREE.SpotLight(0xfff2d6, 9.0, 14, 0.42, 0.65, 1.6);
+    spot.position.set(side * 0.62, 0.78, -0.12);
+    spot.target.position.set(side * 1.05, 0.02, 4.2);
+    spot.castShadow = false;
+    spot.visible = false;
+    root.add(spot);
+    root.add(spot.target);
+    DMC.headLights.push(spot);
+
+    const quad = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.34, 0.12),
+      new THREE.MeshBasicMaterial({ color: 0xfff4dd, transparent: true, opacity: 0.95 })
+    );
+    quad.position.set(side * 0.62, 0.78, -0.10);
+    quad.visible = false;
+    root.add(quad);
+    DMC.lampQuads.push(quad);
+  });
+
+  // The cabin's own dim points, so the switch brightens what is already there.
+  root.traverse((o) => {
+    if (o.isPointLight) DMC.cabinLights.push({ light: o, base: o.intensity });
+  });
+}
+
+function dmcSetup(root) {
+  dmcBuildDoors(root);
+  // Cabin trim tagged with dmcDoorSide (door card, armrest, pull) rides with the door.
+  root.updateMatrixWorld(true);
+  const doorParts = [];
+  root.traverse((o) => { if (o.isMesh && o.userData && o.userData.dmcDoorSide) doorParts.push(o); });
+  doorParts.forEach((m) => {
+    const p = DMC.pivots[m.userData.dmcDoorSide];
+    if (p) p.attach(m);
+  });
+  dmcBuildLights(root);
+  dmcBuildUi();
+  [1, -1].forEach((side) => dmcApplyDoor(side, 0));
+
+  let downX = 0, downY = 0, downT = 0;
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    downX = e.clientX; downY = e.clientY; downT = performance.now();
+  });
+  renderer.domElement.addEventListener('pointerup', (e) => {
+    if (performance.now() - downT > 500) return;
+    if (Math.hypot(e.clientX - downX, e.clientY - downY) > 10) return;
+    dmcPickDoor(e);
+  });
+
+  window.__dmc = {
+    doors: dmcBothDoors,
+    door: dmcToggleDoor,
+    head: dmcSetHead,
+    cabin: dmcSetCabin,
+    night: dmcSetNight,
+    pick: dmcPickDoor
+  };
+}
+
+function dmcUpdate(dt) {
+  const speed = 1.15;
+  [1, -1].forEach((side) => {
+    const cur = DMC.t[side];
+    const goal = DMC.goal[side];
+    if (Math.abs(goal - cur) < 0.0005) {
+      if (cur !== goal) {
+        DMC.t[side] = goal;
+        dmcApplyDoor(side, goal);
+      }
+      return;
+    }
+    const dir = goal > cur ? 1 : -1;
+    // The last stretch slows down: that is the door's soft close.
+    const near = dir > 0 ? cur > 0.85 : cur < 0.15;
+    let next = cur + dir * dt * speed * (near ? 0.4 : 1);
+    next = Math.max(0, Math.min(1, next));
+    if ((dir > 0 && next > goal) || (dir < 0 && next < goal)) next = goal;
+    DMC.t[side] = next;
+    const e = 1 - Math.pow(1 - next, 3);
+    dmcApplyDoor(side, e);
+  });
 }
 
 const CAR_LENGTH = 4.267; // DMC-12, metres
@@ -1237,8 +1588,8 @@ function prepareModel(root) {
       // A light smoke on the glass: enough to read as glass, not so much
       // that the cabin behind it turns into a dark mirror.
       if (m.name === 'Glass') {
-        m.color.set(0xcfdae2);
-        m.opacity = 0.18;
+        m.color.set(0xe6eef4);
+        m.opacity = 0.30;
         m.roughness = 0.05;
         m.envMapIntensity = 1.4;
       }
@@ -1259,6 +1610,7 @@ new GLTFLoader().load('model/delorean.glb', (gltf) => {
   const root = gltf.scene;
   prepareModel(root);
   root.add(buildCabin());
+  dmcSetup(root);
   scene.add(root);
   car.visible = false;
   window.__usingModel = true;
@@ -1346,6 +1698,7 @@ function frame() {
     if (idleTimer > 6 && !userMoved) controls.autoRotate = true;
   }
 
+  dmcUpdate(dt);
   controls.update();
   composer.render();
 
