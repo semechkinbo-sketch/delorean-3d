@@ -1061,6 +1061,154 @@ renderer.domElement.addEventListener('pointerup', takeOver, { passive: true });
 /* ------------------------------------------------------------------ *
  *  Model slot: a glTF in model/delorean.glb replaces the procedural car
  * ------------------------------------------------------------------ */
+/* ------------------------------------------------------------------ *
+ *  Cabin: the JandroS glTF ships as a bare shell, so the glass has
+ *  nothing behind it. Built in the model's own units, added as a child
+ *  of the glTF root so it inherits the scale and placement below.
+ * ------------------------------------------------------------------ */
+// Cabin for the JandroS DMC-12 glTF.
+// Built in the model's own coordinates: +Z is forward, +Y up, X is width.
+// The body shell's inner skin sits at |x| = 1.26, the belt line at y = 1.07,
+// the roof underside at y = 1.46, the cabin runs z = -1.78 .. -5.06.
+
+function buildCabin() {
+  const HW = 1.13;        // inner door trim
+  const FLOOR = 0.52;     // floor pan
+  const BELT = 1.05;      // bottom of the side glass
+  const Z_F = -1.82;      // firewall / dash face
+  const Z_R = -4.88;      // rear bulkhead
+
+  const g = new THREE.Group();
+  g.name = 'Cabin';
+
+  const M = {
+    hide: new THREE.MeshStandardMaterial({ name: 'cabin-hide', color: 0x27292d, roughness: 0.80, metalness: 0.04, envMapIntensity: 1.7 }),
+    dash: new THREE.MeshStandardMaterial({ name: 'cabin-dash', color: 0x1e2024, roughness: 0.66, metalness: 0.06, envMapIntensity: 1.5 }),
+    trim: new THREE.MeshStandardMaterial({ name: 'cabin-trim', color: 0x7b838b, roughness: 0.38, metalness: 0.95, envMapIntensity: 1.4 }),
+    head: new THREE.MeshStandardMaterial({ name: 'cabin-headliner', color: 0x393b3f, roughness: 0.95, metalness: 0.0, envMapIntensity: 1.6 }),
+    gauge: new THREE.MeshStandardMaterial({ name: 'cabin-gauge', color: 0x0b0c0e, roughness: 0.35, metalness: 0.2, emissive: 0x6a3a12, emissiveIntensity: 0.55, envMapIntensity: 1.2 })
+  };
+
+  const box = (w, h, d, mat, x, y, z) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, z);
+    g.add(m);
+    return m;
+  };
+  const rbox = (w, h, d, r, mat, x, y, z) => {
+    const geo = new THREE.BoxGeometry(w, h, d, 2, 2, 2);
+    // soften the silhouette: pull the 8 corners in slightly
+    const p = geo.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const sx = Math.sign(p.getX(i)), sy = Math.sign(p.getY(i)), sz = Math.sign(p.getZ(i));
+      const k = 1 - Math.min(0.5, r / Math.min(w, h, d));
+      p.setXYZ(i, p.getX(i) - sx * (w / 2) * (1 - k), p.getY(i) - sy * (h / 2) * (1 - k), p.getZ(i) - sz * (d / 2) * (1 - k));
+    }
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    g.add(m);
+    return m;
+  };
+
+  // ---- shell of the cabin: floor, door trim, bulkheads, headliner ----
+  box(HW * 2, 0.04, Z_F - Z_R, M.hide, 0, FLOOR, (Z_F + Z_R) / 2);
+  [-1, 1].forEach((s) => {
+    box(0.05, BELT - FLOOR, Z_F - Z_R, M.hide, s * (HW - 0.025), (FLOOR + BELT) / 2, (Z_F + Z_R) / 2);
+  });
+  box(HW * 2, BELT - FLOOR, 0.06, M.hide, 0, (FLOOR + BELT) / 2, Z_R);
+  box(HW * 2, BELT - FLOOR, 0.06, M.hide, 0, (FLOOR + BELT) / 2, Z_F);
+  // roof panel is only 1.32 wide (Top T), the greenhouse tapers in hard
+  box(1.24, 0.03, 1.10, M.head, 0, 1.432, -3.25);
+
+  // ---- dashboard ----
+  rbox(HW * 2, 0.22, 0.36, 0.06, M.dash, 0, 0.905, -2.00);
+  // padded top that meets the base of the windscreen
+  const dashTop = box(HW * 2 - 0.03, 0.06, 0.34, M.dash, 0, 1.020, -2.02);
+  dashTop.rotation.x = -0.05;
+  box(HW * 2 - 0.03, 0.05, 0.10, M.dash, 0, 1.040, -1.845);
+  // brushed strip across the fascia
+  box(HW * 2 - 0.16, 0.022, 0.03, M.trim, 0, 0.845, -1.815);
+  // instrument binnacle in front of the driver
+  rbox(0.60, 0.15, 0.26, 0.05, M.dash, -0.44, 1.02, -2.06);
+  const cluster = box(0.50, 0.11, 0.02, M.gauge, -0.44, 1.00, -1.94);
+  cluster.rotation.x = 0.16;
+  // centre stack
+  box(0.34, 0.20, 0.06, M.dash, 0, 0.86, -1.88);
+
+  // ---- steering wheel ----
+  const column = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.30, 12), M.dash);
+  column.position.set(-0.44, 0.90, -2.26);
+  column.rotation.x = Math.PI / 2 - 0.30;
+  g.add(column);
+
+  const wheel = new THREE.Group();
+  wheel.position.set(-0.44, 0.97, -2.42);
+  wheel.rotation.x = -0.32;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.175, 0.020, 10, 26), M.hide);
+  wheel.add(rim);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 14), M.dash);
+  hub.rotation.x = Math.PI / 2;
+  wheel.add(hub);
+  for (let i = 0; i < 3; i++) {
+    const a = i * (Math.PI * 2 / 3) + Math.PI / 2;
+    const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.145, 0.016), M.dash);
+    spoke.position.set(Math.cos(a) * 0.09, Math.sin(a) * 0.09, 0);
+    spoke.rotation.z = a - Math.PI / 2;
+    wheel.add(spoke);
+  }
+  g.add(wheel);
+
+  // ---- seats ----
+  [-0.50, 0.50].forEach((x) => {
+    rbox(0.62, 0.14, 0.56, 0.06, M.hide, x, 0.690, -3.30);            // cushion
+    const back = rbox(0.62, 0.66, 0.18, 0.07, M.hide, x, 0.995, -3.71); // backrest
+    back.rotation.x = -0.17;
+    // headrest sits straight on the backrest, no daylight between them
+    rbox(0.34, 0.21, 0.15, 0.06, M.hide, x, 1.275, -3.855);            // headrest
+  });
+
+  // ---- centre console / tunnel ----
+  rbox(0.30, 0.28, 1.34, 0.04, M.dash, 0, 0.665, -3.05);
+  box(0.20, 0.03, 0.44, M.trim, 0, 0.795, -2.62);
+  const lever = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.016, 0.16, 8), M.trim);
+  lever.position.set(0, 0.86, -2.86);
+  lever.rotation.x = 0.18;
+  g.add(lever);
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.032, 12, 8), M.dash);
+  knob.position.set(0, 0.94, -2.87);
+  g.add(knob);
+  // handbrake
+  const hb = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.22, 8), M.trim);
+  hb.position.set(0, 0.80, -3.30);
+  hb.rotation.x = Math.PI / 2 - 0.5;
+  g.add(hb);
+
+  // ---- rear view mirror on the header ----
+  box(0.05, 0.05, 0.10, M.dash, 0, 1.425, -2.72);
+  const rvm = box(0.07, 0.065, 0.24, M.dash, 0, 1.385, -2.78);
+  rvm.rotation.x = 0.10;
+
+  // ---- rear shelf behind the seats ----
+  box(HW * 2 - 0.10, 0.04, 0.86, M.dash, 0, 0.845, -4.40);
+  box(HW * 2 - 0.10, 0.16, 0.05, M.hide, 0, 0.94, -3.99);
+
+  // ---- door armrests and pulls ----
+  [-1, 1].forEach((s) => {
+    box(0.09, 0.06, 0.66, M.dash, s * (HW - 0.075), 0.905, -3.05);
+    box(0.04, 0.03, 0.20, M.trim, s * (HW - 0.06), 0.975, -2.62);
+  });
+
+  g.traverse((o) => {
+    if (!o.isMesh) return;
+    o.castShadow = true;
+    o.receiveShadow = true;
+    o.frustumCulled = false;
+  });
+
+  return g;
+}
+
 const CAR_LENGTH = 4.267; // DMC-12, metres
 const MODEL_YAW = 0; // Sketchfab export already faces +X after the auto-rotation below
 
@@ -1086,6 +1234,14 @@ function prepareModel(root) {
       if (!m) continue;
       m.envMapIntensity = 1.1;
       m.shadowSide = THREE.FrontSide;
+      // A light smoke on the glass: enough to read as glass, not so much
+      // that the cabin behind it turns into a dark mirror.
+      if (m.name === 'Glass') {
+        m.color.set(0xcfdae2);
+        m.opacity = 0.18;
+        m.roughness = 0.05;
+        m.envMapIntensity = 1.4;
+      }
       // The Sketchfab export models stainless steel as a near-mirror; a little
       // roughness turns the HDRI reflection into brushed metal instead of chrome.
       if (m.metalness !== undefined && m.metalness > 0.55 && m.roughness !== undefined && m.roughness < 0.2) {
@@ -1102,6 +1258,7 @@ function prepareModel(root) {
 new GLTFLoader().load('model/delorean.glb', (gltf) => {
   const root = gltf.scene;
   prepareModel(root);
+  root.add(buildCabin());
   scene.add(root);
   car.visible = false;
   window.__usingModel = true;
