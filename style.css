@@ -1,0 +1,29 @@
+/* Full-screen canvas, no interface elements on top of the scene. */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #05070a;
+  color-scheme: dark;
+}
+
+#scene {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: grab;
+}
+
+#scene:active {
+  cursor: grabbing;
+}
