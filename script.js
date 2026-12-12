@@ -1295,9 +1295,9 @@ const DMC = {
   t: { 1: 0, '-1': 0 },
   goal: { 1: 0, '-1': 0 },
   base: { x: 1.15, y: 1.50, z: -2.08 },
-  lift: 0.12,
-  tilt: 1.16,
-  fwd: 0.05,
+  lift: 0.46,
+  tilt: -0.09,
+  fwd: 0.03,
   headLights: [],
   lampQuads: [],
   cabinLights: [],
@@ -1307,29 +1307,67 @@ const DMC = {
 };
 
 function dmcSplitByX(geom) {
+  // Cut the mesh with two planes at x = +/- TH. The outer parts become the two
+  // doors, the centre strip stays on the car as the roof. Plane clipping keeps
+  // the cut edge straight; splitting by triangle centroid leaves a sawtooth.
   const g = geom.index ? geom.toNonIndexed() : geom;
   const pos = g.attributes.position;
   const nor = g.attributes.normal;
   const uv = g.attributes.uv;
-  const acc = { l: { p: [], n: [], u: [] }, r: { p: [], n: [], u: [] } };
-  for (let i = 0; i < pos.count; i += 3) {
-    const cx = (pos.getX(i) + pos.getX(i + 1) + pos.getX(i + 2)) / 3;
-    const bucket = cx >= 0 ? acc.r : acc.l;
-    for (let k = 0; k < 3; k++) {
-      bucket.p.push(pos.getX(i + k), pos.getY(i + k), pos.getZ(i + k));
-      if (nor) bucket.n.push(nor.getX(i + k), nor.getY(i + k), nor.getZ(i + k));
-      if (uv) bucket.u.push(uv.getX(i + k), uv.getY(i + k));
+  const empty = () => ({ p: [], n: [], u: [] });
+  const acc = { l: empty(), r: empty(), m: empty() };
+  const TH = 0.52;
+  const lerpV = (a, b, t) => {
+    const l = (x, y) => x + (y - x) * t;
+    const n = [l(a.n[0], b.n[0]), l(a.n[1], b.n[1]), l(a.n[2], b.n[2])];
+    const nl = Math.hypot(n[0], n[1], n[2]) || 1;
+    return {
+      p: [l(a.p[0], b.p[0]), l(a.p[1], b.p[1]), l(a.p[2], b.p[2])],
+      n: [n[0] / nl, n[1] / nl, n[2] / nl],
+      u: [l(a.u[0], b.u[0]), l(a.u[1], b.u[1])]
+    };
+  };
+  const clipPoly = (poly, dist) => {
+    const out = [];
+    for (let i = 0; i < poly.length; i++) {
+      const A = poly[i], B = poly[(i + 1) % poly.length];
+      const da = dist(A), db = dist(B);
+      if (da >= 0) out.push(A);
+      if ((da > 0 && db < 0) || (da < 0 && db > 0)) out.push(lerpV(A, B, da / (da - db)));
     }
+    return out;
+  };
+  const pushFan = (bucket, poly) => {
+    for (let i = 1; i + 1 < poly.length; i++) {
+      [poly[0], poly[i], poly[i + 1]].forEach((v) => {
+        bucket.p.push(v.p[0], v.p[1], v.p[2]);
+        bucket.n.push(v.n[0], v.n[1], v.n[2]);
+        bucket.u.push(v.u[0], v.u[1]);
+      });
+    }
+  };
+  for (let i = 0; i + 2 < pos.count; i += 3) {
+    const tri = [0, 1, 2].map((k) => ({
+      p: [pos.getX(i + k), pos.getY(i + k), pos.getZ(i + k)],
+      n: nor ? [nor.getX(i + k), nor.getY(i + k), nor.getZ(i + k)] : [0, 1, 0],
+      u: uv ? [uv.getX(i + k), uv.getY(i + k)] : [0, 0]
+    }));
+    const right = clipPoly(tri, (v) => v.p[0] - TH);
+    if (right.length > 2) pushFan(acc.r, right);
+    const left = clipPoly(tri, (v) => -v.p[0] - TH);
+    if (left.length > 2) pushFan(acc.l, left);
+    const mid = clipPoly(clipPoly(tri, (v) => TH - v.p[0]), (v) => v.p[0] + TH);
+    if (mid.length > 2) pushFan(acc.m, mid);
   }
   const make = (o) => {
     const b = new THREE.BufferGeometry();
     b.setAttribute('position', new THREE.Float32BufferAttribute(o.p, 3));
-    if (o.n.length) b.setAttribute('normal', new THREE.Float32BufferAttribute(o.n, 3));
-    if (o.u.length) b.setAttribute('uv', new THREE.Float32BufferAttribute(o.u, 2));
+    b.setAttribute('normal', new THREE.Float32BufferAttribute(o.n, 3));
+    b.setAttribute('uv', new THREE.Float32BufferAttribute(o.u, 2));
     b.computeBoundingSphere();
     return b;
   };
-  return { l: make(acc.l), r: make(acc.r) };
+  return { l: make(acc.l), r: make(acc.r), m: make(acc.m) };
 }
 
 function dmcApplyDoor(side, t) {
@@ -1337,7 +1375,7 @@ function dmcApplyDoor(side, t) {
   if (!p) return;
   p.position.set(side * DMC.base.x, DMC.base.y + DMC.lift * t, DMC.base.z + DMC.fwd * t);
   p.rotation.z = side * DMC.tilt * t;
-  p.rotation.x = -0.05 * t;
+  p.rotation.x = 0;
 }
 
 function dmcBuildDoors(root) {
@@ -1348,6 +1386,14 @@ function dmcBuildDoors(root) {
   });
   srcs.forEach((src) => {
     const parts = dmcSplitByX(src.geometry);
+    if (parts.m.attributes.position && parts.m.attributes.position.count > 0) {
+      const mm = Array.isArray(src.material) ? src.material[0].clone() : src.material.clone();
+      const mid = new THREE.Mesh(parts.m, mm);
+      mid.name = src.name + '_mid';
+      mid.castShadow = true;
+      mid.receiveShadow = true;
+      src.parent.add(mid);
+    }
     [1, -1].forEach((side) => {
       const geom = side === 1 ? parts.r : parts.l;
       if (!geom.attributes.position || geom.attributes.position.count === 0) return;
@@ -1453,10 +1499,6 @@ function dmcBuildUi() {
     return b;
   };
 
-  makeBtn('Двери', () => {
-    dmcBothDoors();
-    return DMC.goal[1] > 0.5;
-  });
   makeBtn('Фары', () => {
     dmcSetHead(!DMC.headOn);
     return DMC.headOn;
@@ -1503,7 +1545,9 @@ function dmcBuildLights(root) {
 }
 
 function dmcSetup(root) {
-  dmcBuildDoors(root);
+  // Gullwing doors are off. The glb's own door meshes (Object_27 / Object_54 /
+  // Object_55) are left exactly as they ship, so the car is always closed and
+  // nothing is split or re-parented.
   // Cabin trim tagged with dmcDoorSide (door card, armrest, pull) rides with the door.
   root.updateMatrixWorld(true);
   const doorParts = [];
@@ -1514,17 +1558,6 @@ function dmcSetup(root) {
   });
   dmcBuildLights(root);
   dmcBuildUi();
-  [1, -1].forEach((side) => dmcApplyDoor(side, 0));
-
-  let downX = 0, downY = 0, downT = 0;
-  renderer.domElement.addEventListener('pointerdown', (e) => {
-    downX = e.clientX; downY = e.clientY; downT = performance.now();
-  });
-  renderer.domElement.addEventListener('pointerup', (e) => {
-    if (performance.now() - downT > 500) return;
-    if (Math.hypot(e.clientX - downX, e.clientY - downY) > 10) return;
-    dmcPickDoor(e);
-  });
 
   window.__dmc = {
     doors: dmcBothDoors,
