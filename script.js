@@ -1289,6 +1289,18 @@ function buildCabin() {
  *  glasses in Object_54 / Object_55, so each of those meshes is split into
  *  a left and a right half and each half rides its own hinge.
  * ------------------------------------------------------------------ */
+// Body colours. 'Steel' keeps the model's own stainless material and restores
+// its original metalness, so the default look is the untouched car.
+const DMC_COLORS = [
+  { label: 'Steel', css: '#9aa0a6', hex: null },
+  { label: 'Black', css: '#16181c', hex: 0x16181c },
+  { label: 'White', css: '#e9e9e4', hex: 0xe9e9e4 },
+  { label: 'Red', css: '#b0201f', hex: 0xb0201f },
+  { label: 'Blue', css: '#1c3f78', hex: 0x1c3f78 },
+  { label: 'Sand', css: '#baa88a', hex: 0xbaa88a },
+  { label: 'Graphite', css: '#4a5057', hex: 0x4a5057 }
+];
+
 const DMC = {
   pivots: { 1: null, '-1': null },
   halves: [],
@@ -1299,7 +1311,9 @@ const DMC = {
   tilt: -0.09,
   fwd: 0.03,
   headLights: [],
-  lampQuads: [],
+  lampMats: [],
+  bodyMats: [],
+  bodyIndex: 0,
   cabinLights: [],
   headOn: false,
   cabinOn: false,
@@ -1370,6 +1384,43 @@ function dmcSplitByX(geom) {
   return { l: make(acc.l), r: make(acc.r), m: make(acc.m) };
 }
 
+// The painted panels of the model. Object_39 (trunk lid) shares its material
+// with the front grille, so it gets a private copy before it is recoloured.
+const DMC_BODY = ['Object_4', 'Object_8', 'Object_19', 'Object_27', 'Object_31', 'Object_37', 'Object_39'];
+
+function dmcCollectBody(root) {
+  DMC.bodyMats = [];
+  root.traverse((o) => {
+    if (!o.isMesh || DMC_BODY.indexOf(o.name) === -1) return;
+    if (o.name === 'Object_39' && o.material && !o.material.userData.dmcOwn) {
+      o.material = o.material.clone();
+      o.material.userData.dmcOwn = true;
+    }
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    mats.forEach((m) => {
+      if (!m || DMC.bodyMats.some((b) => b.mat === m)) return;
+      DMC.bodyMats.push({ mat: m, color: m.color.getHex(), metalness: m.metalness, roughness: m.roughness });
+    });
+  });
+}
+
+function dmcSetBody(i) {
+  const c = DMC_COLORS[i] || DMC_COLORS[0];
+  DMC.bodyIndex = DMC_COLORS.indexOf(c);
+  DMC.bodyMats.forEach((b) => {
+    if (c.hex === null) {
+      b.mat.color.setHex(b.color);
+      b.mat.metalness = b.metalness;
+      b.mat.roughness = b.roughness;
+    } else {
+      b.mat.color.setHex(c.hex);
+      // Paint, not tinted chrome: keep a little metal so the highlights stay.
+      b.mat.metalness = 0.45;
+      b.mat.roughness = 0.30;
+    }
+  });
+}
+
 function dmcApplyDoor(side, t) {
   const p = DMC.pivots[side];
   if (!p) return;
@@ -1431,7 +1482,10 @@ function dmcBothDoors() {
 function dmcSetHead(on) {
   DMC.headOn = on;
   DMC.headLights.forEach((l) => { l.visible = on; });
-  DMC.lampQuads.forEach((q) => { q.visible = on; });
+  DMC.lampMats.forEach((l) => {
+    l.mat.emissive.setHex(on ? 0xfff2d0 : l.emissive);
+    l.mat.emissiveIntensity = on ? 2.4 : l.intensity;
+  });
 }
 
 function dmcSetCabin(on) {
@@ -1470,20 +1524,36 @@ function dmcBuildUi() {
   bar.setAttribute('data-dmc', 'panel');
   bar.style.cssText = [
     'position:fixed', 'left:50%', 'bottom:18px', 'transform:translateX(-50%)',
-    'display:flex', 'gap:8px', 'z-index:20', 'font:500 13px/1 system-ui,sans-serif',
+    'display:flex', 'flex-direction:column', 'align-items:center', 'gap:7px', 'z-index:20',
+    'font:500 13px/1 system-ui,sans-serif',
     'user-select:none', '-webkit-user-select:none', 'touch-action:manipulation'
   ].join(';');
 
-  const makeBtn = (label, onTap) => {
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;gap:8px;align-items:center';
+  bar.appendChild(row);
+
+  const ICON = {
+    headlights: '<circle cx="7.4" cy="12" r="3.1"/><path d="M14 8.6h6M14 12h7M14 15.4h6"/>',
+    cabin: '<path d="M9.6 18.1h4.8M10.6 20.9h2.8"/><path d="M12 3.4a5.5 5.5 0 0 0-3.1 10v1.5h6.2V13.4A5.5 5.5 0 0 0 12 3.4z"/>',
+    night: '<path d="M20 14.6A8.6 8.6 0 0 1 9.4 4a8.6 8.6 0 1 0 10.6 10.6z"/>'
+  };
+
+  const makeBtn = (icon, label, onTap) => {
     const b = document.createElement('button');
     b.type = 'button';
-    b.textContent = label;
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.innerHTML = '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" '
+      + 'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="display:block">'
+      + icon + '</svg>';
     b.style.cssText = [
-      'padding:10px 14px', 'border-radius:999px', 'cursor:pointer',
+      'display:flex', 'align-items:center', 'justify-content:center',
+      'width:42px', 'height:42px', 'padding:0', 'border-radius:999px', 'cursor:pointer',
       'border:1px solid rgba(220,232,245,0.28)',
       'background:rgba(12,16,22,0.62)', 'color:#dfe8f2',
       'backdrop-filter:blur(6px)', '-webkit-backdrop-filter:blur(6px)',
-      'font:inherit', 'transition:background .18s,border-color .18s'
+      'transition:background .18s,border-color .18s,color .18s'
     ].join(';');
     const setOn = (on) => {
       b.style.background = on ? 'rgba(214,232,255,0.92)' : 'rgba(12,16,22,0.62)';
@@ -1495,22 +1565,56 @@ function dmcBuildUi() {
       const on = onTap();
       setOn(!!on);
     });
-    bar.appendChild(b);
+    row.appendChild(b);
     return b;
   };
 
-  makeBtn('Фары', () => {
+  makeBtn(ICON.headlights, 'Headlights', () => {
     dmcSetHead(!DMC.headOn);
     return DMC.headOn;
   });
-  makeBtn('Салон', () => {
+  makeBtn(ICON.cabin, 'Cabin light', () => {
     dmcSetCabin(!DMC.cabinOn);
     return DMC.cabinOn;
   });
-  makeBtn('Ночь', () => {
+  makeBtn(ICON.night, 'Night', () => {
     dmcSetNight(!DMC.nightOn);
     return DMC.nightOn;
   });
+
+  // Body colour: one quiet strip of dots, no second row of controls.
+  const strip = document.createElement('div');
+  strip.setAttribute('data-dmc', 'colors');
+  strip.style.cssText = [
+    'display:flex', 'gap:6px', 'align-items:center', 'padding:5px 9px', 'border-radius:999px',
+    'background:rgba(12,16,22,0.55)', 'border:1px solid rgba(220,232,245,0.18)',
+    'backdrop-filter:blur(6px)', '-webkit-backdrop-filter:blur(6px)'
+  ].join(';');
+  const dots = [];
+  const paint = () => dots.forEach((d, i) => {
+    const on = i === DMC.bodyIndex;
+    d.style.boxShadow = on ? '0 0 0 2px rgba(255,255,255,0.92)' : 'inset 0 0 0 1px rgba(0,0,0,0.35)';
+    d.style.transform = on ? 'scale(1.14)' : 'none';
+  });
+  DMC_COLORS.forEach((c, i) => {
+    const d = document.createElement('button');
+    d.type = 'button';
+    d.title = c.label;
+    d.setAttribute('aria-label', 'Body colour: ' + c.label);
+    d.style.cssText = [
+      'width:15px', 'height:15px', 'padding:0', 'border-radius:50%', 'cursor:pointer',
+      'border:0', 'background:' + c.css, 'transition:transform .15s,box-shadow .15s'
+    ].join(';');
+    d.addEventListener('click', (e) => {
+      e.preventDefault();
+      dmcSetBody(i);
+      paint();
+    });
+    strip.appendChild(d);
+    dots.push(d);
+  });
+  paint();
+  bar.appendChild(strip);
 
   document.body.appendChild(bar);
 }
@@ -1528,14 +1632,30 @@ function dmcBuildLights(root) {
     root.add(spot.target);
     DMC.headLights.push(spot);
 
-    const quad = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.34, 0.12),
-      new THREE.MeshBasicMaterial({ color: 0xfff4dd, transparent: true, opacity: 0.95 })
-    );
-    quad.position.set(side * 0.62, 0.78, -0.10);
-    quad.visible = false;
-    root.add(quad);
-    DMC.lampQuads.push(quad);
+  });
+
+  // The car's own headlamps: four lens meshes in the black band, sharing the
+  // 'Light1' material. The switch lights these. Flat panels in front of the
+  // bumper were tried before and read as extra lights stuck on the nose.
+  // The lens in front of the lamps is 'LightGlass_19' (Object_48) and it shares
+  // the window glass material, so it gets a private copy before it can glow.
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    if (o.name === 'Object_48' && o.material && !o.material.userData.dmcOwn) {
+      o.material = o.material.clone();
+      o.material.userData.dmcOwn = true;
+      o.material.name = 'LightGlass';
+    }
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    mats.forEach((m) => {
+      if (!m || (m.name !== 'Light1' && m.name !== 'LightGlass')) return;
+      if (DMC.lampMats.some((l) => l.mat === m)) return;
+      DMC.lampMats.push({
+        mat: m,
+        emissive: m.emissive ? m.emissive.getHex() : 0x000000,
+        intensity: m.emissiveIntensity
+      });
+    });
   });
 
   // The cabin's own dim points, so the switch brightens what is already there.
@@ -1556,6 +1676,7 @@ function dmcSetup(root) {
     const p = DMC.pivots[m.userData.dmcDoorSide];
     if (p) p.attach(m);
   });
+  dmcCollectBody(root);
   dmcBuildLights(root);
   dmcBuildUi();
 
@@ -1565,6 +1686,7 @@ function dmcSetup(root) {
     head: dmcSetHead,
     cabin: dmcSetCabin,
     night: dmcSetNight,
+    body: dmcSetBody,
     pick: dmcPickDoor
   };
 }
